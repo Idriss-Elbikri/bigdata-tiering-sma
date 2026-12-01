@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.py[cod]
+.env
+venv/
+.venv/
+
+# Données locales / volumes
+data/
+*.csv
+*.json
+*.log
+
+# Éditeurs / Système
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
