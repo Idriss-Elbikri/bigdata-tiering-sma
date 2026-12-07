@@ -15,8 +15,8 @@ class Settings(BaseSettings):
     # Niveau WARM & Métadonnées : PostgreSQL
     PG_HOST: str = "localhost"
     PG_PORT: int = 5432
-    PG_USER: str = "admin"
-    PG_PASSWORD: str = "admin123"
+    PG_USER: str = "tiering_user"
+    PG_PASSWORD: str = "tiering_pass"
     PG_DB: str = "tiering_db"
     WARM_CAPACITY_MB: float = 500.0
 
