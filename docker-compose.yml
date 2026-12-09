@@ -16,7 +16,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-tiering_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tiering_pass}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5438}:5432"
     volumes:
       - postgres_warm_data:/var/lib/postgresql/data
     restart: unless-stopped

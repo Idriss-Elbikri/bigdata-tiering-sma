@@ -13,8 +13,8 @@ class Settings(BaseSettings):
     HOT_CAPACITY_MB: float = 50.0
 
     # Niveau WARM & Métadonnées : PostgreSQL
-    PG_HOST: str = "localhost"
-    PG_PORT: int = 5432
+    PG_HOST: str = "127.0.0.1"
+    PG_PORT: int = 5438
     PG_USER: str = "tiering_user"
     PG_PASSWORD: str = "tiering_pass"
     PG_DB: str = "tiering_db"
