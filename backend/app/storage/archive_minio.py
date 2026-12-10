@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 from typing import Any, Optional
 
-from app.storage.base import BaseStorageTier, StorageTier
+from backend.app.storage.base import BaseStorageTier, StorageTier
 
 
 class ArchiveMinioStorage(BaseStorageTier):
