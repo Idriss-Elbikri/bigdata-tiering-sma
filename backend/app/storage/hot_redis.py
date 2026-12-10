@@ -2,8 +2,8 @@ import json
 from typing import Any, Optional
 import redis
 
-from app.config import settings
-from app.storage.base import BaseStorageTier, StorageTier
+from backend.app.config import settings
+from backend.app.storage.base import BaseStorageTier, StorageTier
 
 
 class HotRedisStorage(BaseStorageTier):

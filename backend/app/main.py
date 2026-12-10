@@ -2,8 +2,8 @@ from typing import Any, Optional
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from app.storage.base import StorageTier
-from app.storage.manager import StorageManager
+from backend.app.storage.base import StorageTier
+from backend.app.storage.manager import StorageManager
 
 app = FastAPI(title="Big Data Multi-Tier Storage API", version="0.1.0")
 manager = StorageManager()

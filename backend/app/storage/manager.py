@@ -3,10 +3,10 @@ import json
 import sys
 from typing import Any, Dict, Optional
 
-from app.config import settings
-from app.storage.archive_minio import ArchiveMinioStorage
-from app.storage.base import BaseStorageTier, DataMetadata, MigrationStatus, StorageItem, StorageTier
-from app.storage.hot_redis import HotRedisStorage
+from backend.app.config import settings
+from backend.app.storage.archive_minio import ArchiveMinioStorage
+from backend.app.storage.base import BaseStorageTier, DataMetadata, MigrationStatus, StorageItem, StorageTier
+from backend.app.storage.hot_redis import HotRedisStorage
 
 
 class _FallbackWarmStorage(BaseStorageTier):
@@ -37,7 +37,7 @@ class _FallbackWarmStorage(BaseStorageTier):
 
 def _load_warm_tier() -> BaseStorageTier:
     try:
-        from app.storage.warm_pg import WarmPostgresStorage  # type: ignore
+        from backend.app.storage.warm_pg import WarmPostgresStorage  # type: ignore
 
         return WarmPostgresStorage()
     except Exception:
@@ -45,7 +45,7 @@ def _load_warm_tier() -> BaseStorageTier:
 
 
 class StorageManager:
-    """Coordonne les accès de base sur Hot, Warm et Archive + métadonnées."""
+    """Coordonne les accès sur Hot, Warm et Archive ainsi que le registre PostgreSQL des métadonnées."""
 
     META_PREFIX = "meta:"
 
@@ -60,9 +60,6 @@ class StorageManager:
         }
         self._metadata_cache: Dict[str, DataMetadata] = {}
 
-    def _now_iso(self) -> str:
-        return datetime.now(timezone.utc).isoformat()
-
     def _estimate_size_kb(self, payload: Any) -> float:
         try:
             size_bytes = len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
@@ -72,12 +69,19 @@ class StorageManager:
 
     def _save_metadata(self, meta: DataMetadata) -> None:
         self._metadata_cache[meta.data_id] = meta
+        if hasattr(self.warm, "upsert_metadata"):
+            self.warm.upsert_metadata(meta)
         try:
             self.hot.client.set(f"{self.META_PREFIX}{meta.data_id}", meta.model_dump_json())
         except Exception:
             pass
 
     def get_metadata(self, data_id: str) -> Optional[DataMetadata]:
+        if hasattr(self.warm, "get_metadata"):
+            meta = self.warm.get_metadata(data_id)
+            if meta is not None:
+                self._metadata_cache[data_id] = meta
+                return meta
         if data_id in self._metadata_cache:
             return self._metadata_cache[data_id]
         try:
@@ -95,6 +99,8 @@ class StorageManager:
         data_id: str,
         payload: Any,
         tier: StorageTier = StorageTier.HOT,
+        category: str = "general",
+        size_kb: Optional[float] = None,
     ) -> StorageItem:
         target_storage = self.tiers[tier]
         success = target_storage.put(data_id, payload)
@@ -102,17 +108,18 @@ class StorageManager:
             raise RuntimeError(f"Échec de l'écriture de '{data_id}' sur le niveau '{tier.value}'.")
 
         existing = self.get_metadata(data_id)
-        now = self._now_iso()
-        size_kb = self._estimate_size_kb(payload)
+        now = datetime.now(timezone.utc)
+        actual_size_kb = size_kb if size_kb is not None else self._estimate_size_kb(payload)
 
         if existing:
             meta = existing.model_copy(
                 update={
                     "tier": tier,
                     "status": MigrationStatus.STABLE,
-                    "size_kb": size_kb,
+                    "size_kb": actual_size_kb,
+                    "category": category or existing.category,
                     "access_count": existing.access_count + 1,
-                    "last_accessed": now,
+                    "last_accessed_at": now,
                 }
             )
         else:
@@ -120,10 +127,11 @@ class StorageManager:
                 data_id=data_id,
                 tier=tier,
                 status=MigrationStatus.STABLE,
-                size_kb=size_kb,
+                size_kb=actual_size_kb,
+                category=category,
                 access_count=1,
                 created_at=now,
-                last_accessed=now,
+                last_accessed_at=now,
             )
 
         self._save_metadata(meta)
@@ -142,7 +150,7 @@ class StorageManager:
         for tier in search_order:
             payload = self.tiers[tier].get(data_id)
             if payload is not None:
-                now = self._now_iso()
+                now = datetime.now(timezone.utc)
                 if meta is None:
                     meta = DataMetadata(
                         data_id=data_id,
@@ -151,14 +159,14 @@ class StorageManager:
                         size_kb=self._estimate_size_kb(payload),
                         access_count=1,
                         created_at=now,
-                        last_accessed=now,
+                        last_accessed_at=now,
                     )
                 else:
                     meta = meta.model_copy(
                         update={
                             "tier": tier,
                             "access_count": meta.access_count + 1,
-                            "last_accessed": now,
+                            "last_accessed_at": now,
                         }
                     )
                 self._save_metadata(meta)
@@ -172,6 +180,12 @@ class StorageManager:
             if storage.delete(data_id):
                 deleted = True
         self._metadata_cache.pop(data_id, None)
+        if hasattr(self.warm, "_get_cursor"):
+            try:
+                with self.warm._get_cursor() as cur:
+                    cur.execute("DELETE FROM data_metadata WHERE data_id = %s;", (data_id,))
+            except Exception:
+                pass
         try:
             self.hot.client.delete(f"{self.META_PREFIX}{data_id}")
         except Exception:
@@ -182,20 +196,25 @@ class StorageManager:
         hot_mb = self.hot.get_usage_mb()
         warm_mb = self.warm.get_usage_mb()
         archive_mb = self.archive.get_usage_mb()
+        tracked = (
+            len(self.warm.list_all_metadata())
+            if hasattr(self.warm, "list_all_metadata")
+            else len(self._metadata_cache)
+        )
 
         return {
             "tiers": {
                 "hot": {
                     "usage_mb": hot_mb,
-                    "capacity_mb": getattr(settings, "REDIS_MAX_MEMORY_MB", 50.0),
+                    "capacity_mb": settings.HOT_CAPACITY_MB,
                 },
                 "warm": {
                     "usage_mb": warm_mb,
-                    "capacity_mb": getattr(settings, "POSTGRES_MAX_SIZE_MB", 500.0),
+                    "capacity_mb": settings.WARM_CAPACITY_MB,
                 },
                 "archive": {
                     "usage_mb": archive_mb,
                 },
             },
-            "tracked_items": len(self._metadata_cache),
+            "tracked_items": tracked,
         }
